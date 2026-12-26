@@ -1,0 +1,109 @@
+{
+  "log": {
+    "level": "info",
+    "output": "__ROOT__/logs/singbox.log",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-direct",
+        "server": "8.8.8.8"
+      }
+    ],
+    "final": "dns-direct"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "ZeroK-TUN",
+      "address": [
+        "172.19.0.1/30"
+      ],
+      "mtu": 1200,
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "gvisor",
+      "udp_timeout": "5m",
+      "route_address": [
+        "78.46.0.0/15",
+        "46.225.144.165/32"
+      ]
+    },
+    {
+      "type": "mixed",
+      "tag": "zk-check-in",
+      "listen": "127.0.0.1",
+      "listen_port": 2080
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "warp",
+      "server": "127.0.0.1",
+      "server_port": 1085,
+      "version": "5"
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": "dns-direct",
+    "final": "direct",
+    "rules": [
+      {
+        "inbound": [
+          "zk-check-in"
+        ],
+        "outbound": "warp"
+      },
+      {
+        "process_name": [
+          "sing-box.exe"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "process_name": [
+          "usque.exe"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "162.159.198.0/24",
+          "162.159.192.0/20",
+          "162.159.193.0/24",
+          "188.114.96.0/22"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "process_name": [
+          "spring.exe"
+        ],
+        "outbound": "warp"
+      },
+      {
+        "domain_suffix": [
+          "zero-k.info",
+          "springrts.com"
+        ],
+        "outbound": "warp"
+      },
+      {
+        "ip_cidr": [
+          "78.46.0.0/15",
+          "46.225.144.165/32"
+        ],
+        "outbound": "warp"
+      }
+    ]
+  }
+}

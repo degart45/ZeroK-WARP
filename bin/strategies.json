@@ -1,0 +1,108 @@
+{
+  "health_interval": 30,
+  "probe_retry_delay": 5,
+  "start_timeout": 12,
+  "cycle_pause": 15,
+  "strategies": [
+    {
+      "id": "masque-h2-198.2-443",
+      "kind": "masque",
+      "mode": "h2",
+      "endpoint": "162.159.198.2",
+      "port": 443,
+      "label": "MASQUE HTTP/2, 162.159.198.2:443"
+    },
+    {
+      "id": "masque-h2-198.10-443",
+      "kind": "masque",
+      "mode": "h2",
+      "endpoint": "162.159.198.10",
+      "port": 443,
+      "label": "MASQUE HTTP/2, запасной адрес 162.159.198.10:443"
+    },
+    {
+      "id": "masque-h2-198.2-500",
+      "kind": "masque",
+      "mode": "h2",
+      "endpoint": "162.159.198.2",
+      "port": 500,
+      "label": "MASQUE HTTP/2, запасной порт 162.159.198.2:500"
+    },
+    {
+      "id": "masque-h2-198.2-8443",
+      "kind": "masque",
+      "mode": "h2",
+      "endpoint": "162.159.198.2",
+      "port": 8443,
+      "label": "MASQUE HTTP/2, запасной порт 162.159.198.2:8443"
+    },
+    {
+      "id": "masque-h2-198.3-443",
+      "kind": "masque",
+      "mode": "h2",
+      "endpoint": "162.159.198.3",
+      "port": 443,
+      "label": "MASQUE HTTP/2, запасной адрес 162.159.198.3:443"
+    },
+    {
+      "id": "masque-h3-198.1-443",
+      "kind": "masque",
+      "mode": "h3",
+      "endpoint": "162.159.198.1",
+      "port": 443,
+      "label": "MASQUE HTTP/3 (QUIC), 162.159.198.1:443"
+    },
+    {
+      "id": "masque-h3-198.2-443",
+      "kind": "masque",
+      "mode": "h3",
+      "endpoint": "162.159.198.2",
+      "port": 443,
+      "label": "MASQUE HTTP/3 (QUIC), 162.159.198.2:443"
+    },
+    {
+      "id": "masque-h3-198.1-8443",
+      "kind": "masque",
+      "mode": "h3",
+      "endpoint": "162.159.198.1",
+      "port": 8443,
+      "label": "MASQUE HTTP/3 (QUIC), запасной порт 162.159.198.1:8443"
+    },
+    {
+      "id": "masque-h3-198.2-500",
+      "kind": "masque",
+      "mode": "h3",
+      "endpoint": "162.159.198.2",
+      "port": 500,
+      "label": "MASQUE HTTP/3 (QUIC), запасной порт 162.159.198.2:500"
+    },
+    {
+      "id": "wireguard-192.1-2408",
+      "kind": "wireguard",
+      "endpoint": "162.159.192.1",
+      "port": 2408,
+      "label": "WireGuard (запасной туннель), 162.159.192.1:2408"
+    },
+    {
+      "id": "wireguard-193.1-2408",
+      "kind": "wireguard",
+      "endpoint": "162.159.193.1",
+      "port": 2408,
+      "label": "WireGuard (запасной туннель), 162.159.193.1:2408"
+    },
+    {
+      "id": "wireguard-192.1-500",
+      "kind": "wireguard",
+      "endpoint": "162.159.192.1",
+      "port": 500,
+      "label": "WireGuard (запасной туннель), 162.159.192.1:500"
+    },
+    {
+      "id": "wireguard-192.1-4500",
+      "kind": "wireguard",
+      "endpoint": "162.159.192.1",
+      "port": 4500,
+      "label": "WireGuard (запасной туннель), 162.159.192.1:4500"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# Binaries are distributed in the release zip, not in git
+python/
+usque/*.exe
+usque/*.zip
+sing-box/*.exe
+sing-box/*.dll
+*.pyc
+__pycache__/
+
+# Runtime files and personal data (never committed)
+logs/
+state/
+usque/config.json
+usque/wg.json
+usque/run-config.json
+sing-box/config.json
+sing-box/config.wg.json
+*.tmp
