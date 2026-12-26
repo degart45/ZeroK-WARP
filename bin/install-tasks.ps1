@@ -16,21 +16,46 @@ function Register-ZkTask($name, $mode, $trigger) {
     Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 }
 
-# Old shared task names (v2.0 and earlier) are removed only if they point to THIS folder.
-# Tasks of another installation (for example another ZeroK-WARP copy) are kept as they are.
+# Re-install from another folder: stop the watchdog and components of the previous install
+# (tasks ZeroK-WARP-On / -Off / -Guard may point to another folder). Do not touch anything else.
+$oldRoots = @()
+foreach ($tn in @('ZeroK-WARP-On', 'ZeroK-WARP-Off', 'ZeroK-WARP-Guard')) {
+    $t = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
+    if ($t) {
+        foreach ($a in @($t.Actions)) {
+            $txt = ('' + $a.Execute + ' ' + $a.Arguments)
+            $m = [regex]::Match($txt, '(?i)([A-Za-z]:\\[^"]*?)\\bin\\watchdog\.py')
+            if ($m.Success) { $oldRoots += $m.Groups[1].Value }
+            elseif ($a.Execute -match '(?i)^(.+)\\python\\pythonw\.exe$') { $oldRoots += $Matches[1] }
+        }
+    }
+}
+$oldRoots = $oldRoots | Sort-Object -Unique
+$stopPs1 = Join-Path $rootFull 'bin\stop-ours.ps1'
+foreach ($o in $oldRoots) {
+    $oNorm = $o.TrimEnd('\').ToLower()
+    if ($oNorm -ne $rootNorm) {
+        Write-Host "Stopping previous install in $o ..."
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopPs1 -Root $o *> $null
+    }
+}
+if (@($oldRoots).Count -gt 0) { Start-Sleep -Seconds 2 }
+
+# Old shared task names (v2.0 and earlier) are removed only if they belong to ZeroK-WARP
+# (action contains watchdog.py or points to this folder). Tasks of other programs are kept.
 foreach ($old in @('ZeroK-Bypass', 'ZeroK-Bypass-Off', 'ZeroK-Bypass-Guard')) {
     $t = Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue
     if ($t) {
         $owned = $false
         foreach ($a in @($t.Actions)) {
             $txt = ('' + $a.Execute + ' ' + $a.Arguments).ToLower()
-            if ($txt.Contains($rootNorm)) { $owned = $true }
+            if ($txt.Contains('watchdog.py') -or $txt.Contains($rootNorm)) { $owned = $true }
         }
         if ($owned) {
             Unregister-ScheduledTask -TaskName $old -Confirm:$false
             Write-Host "Removed old task $old (it pointed to this folder)"
         } else {
-            Write-Host "Kept task $old (it belongs to another install)"
+            Write-Host "Kept task $old (it belongs to another program)"
         }
     }
 }
@@ -40,4 +65,4 @@ Register-ZkTask 'ZeroK-WARP-Off' 'off' $once
 # Autostart guard: at user logon (after reboot). Sleep/wake is detected by the watchdog itself.
 Register-ZkTask 'ZeroK-WARP-Guard' 'guard' $logon
 
-Write-Host "Scheduled tasks installed: ZeroK-WARP-On, ZeroK-WARP-Off, ZeroK-WARP-Guard"
+Write-Host "Scheduled tasks installed for $rootFull : ZeroK-WARP-On, ZeroK-WARP-Off, ZeroK-WARP-Guard"

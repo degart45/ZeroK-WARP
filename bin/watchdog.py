@@ -5,7 +5,9 @@
   on     — включить туннель и поддерживать его (выходит после OFF);
   guard  — автозапуск при входе в Windows: слушает, проверяет, переподключает;
            если игра запущена, а туннель выключен — включает туннель сам;
-  off    — выключить туннель и остановить компоненты.
+  off    — выключить туннель и остановить компоненты;
+  best   — status check: перебрать все способы, проверить их,
+           выбрать лучший и включить туннель им.
 
 Что делает сторож:
   * запускает usque, warp-shim, sing-box скрытно (без окон cmd);
@@ -62,6 +64,7 @@ SYSTEM_ROOT = os.environ.get("SystemRoot", r"C:\Windows")
 POWERSHELL = os.path.join(SYSTEM_ROOT, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 NETSH = os.path.join(SYSTEM_ROOT, "System32", "netsh.exe")
 TASKKILL = os.path.join(SYSTEM_ROOT, "System32", "taskkill.exe")
+SCHTASKS = os.path.join(SYSTEM_ROOT, "System32", "schtasks.exe")
 NETSTAT = os.path.join(SYSTEM_ROOT, "System32", "netstat.exe")
 
 CREATE_NO_WINDOW = 0x08000000
@@ -728,7 +731,7 @@ def main_loop(watch_game):
     health_interval = int(_cfg.get("health_interval", 30))
     retry_delay = float(_cfg.get("probe_retry_delay", 5))
     mode = "guard" if watch_game else "on"
-    log("сторож ZeroK-WARP 2.1 запущен (режим %s, способов в списке: %d)" % (mode, n))
+    log("сторож ZeroK-WARP 2.2 запущен (режим %s, способов в списке: %d)" % (mode, n))
     update_status(phase="starting", up=False, mode=mode, message="Сторож запущен")
     up = False
     next_health = 0.0
@@ -891,6 +894,179 @@ def cmd_off():
         lock.release()
 
 
+# --------------------------------------------------------------------------
+# Status check: перебор всех способов и выбор лучшего
+# --------------------------------------------------------------------------
+def _strategy_proto(strategy):
+    kind = strategy.get("kind", "masque")
+    if kind == "wireguard":
+        return "WireGuard"
+    mode = str(strategy.get("mode", "h2")).lower()
+    return "MASQUE HTTP/3" if mode == "h3" else "MASQUE HTTP/2"
+
+
+def _start_for_check(strategy):
+    """Запустить компоненты способа для проверки (без проверки desired)."""
+    kind = strategy.get("kind", "masque")
+    t0 = time.time()
+    if kind == "masque":
+        if not os.path.exists(USQUE_CFG):
+            return False, "нет usque\\config.json (запустите Install.bat)", 0.0
+        try:
+            prepare_usque_config(strategy)
+        except Exception as e:
+            return False, "usque-config: %s" % (e,), 0.0
+        ok, detail = launch_usque(strategy)
+        if not ok:
+            return False, detail, time.time() - t0
+        ok, detail = launch_shim()
+        if not ok:
+            return False, detail, time.time() - t0
+        ok, detail = launch_singbox("masque")
+        if not ok:
+            return False, detail, time.time() - t0
+    elif kind == "wireguard":
+        if not os.path.exists(WG_PROFILE):
+            run_hidden([PY, WG_REGISTER, ROOT], timeout=50)
+        if not os.path.exists(WG_PROFILE):
+            return False, "wireguard-profile: не удалось создать профиль WireGuard", 0.0
+        try:
+            write_wg_config(strategy)
+        except Exception as e:
+            return False, "wireguard-config: %s" % (e,), 0.0
+        ok, detail = launch_singbox("wireguard")
+        if not ok:
+            return False, detail, time.time() - t0
+    else:
+        return False, "неизвестный тип %r" % (kind,), 0.0
+    return True, "", time.time() - t0
+
+
+def cmd_best():
+    """Перебрать все способы из strategies.json, проверить и выбрать лучший."""
+    load_strategies()
+    n = len(_strategies)
+    if n == 0:
+        print("Нет списка способов: %s" % STRATEGIES_FILE)
+        return 1
+    prev_desired = read_desired()
+    set_desired("on")
+    log("=== STATUS CHECK: проверка всех способов (%d) ===" % n, "best")
+    print("Проверка всех способов обхода (%d). Это может занять несколько минут..." % n, flush=True)
+    results = []
+    warm = 3.0
+    for i, strategy in enumerate(_strategies, 1):
+        proto = _strategy_proto(strategy)
+        addr = "%s:%s" % (strategy.get("endpoint", "?"), strategy.get("port", "?"))
+        stop_components("перед проверкой способа")
+        print("[%2d/%d] %-15s %-22s ... " % (i, n, proto, addr), end="", flush=True)
+        t0 = time.time()
+        row = {"strategy": strategy, "proto": proto, "addr": addr,
+               "start_ok": False, "https_ok": False, "lobby_ok": False, "udp_ok": False,
+               "https_time": None, "lobby_time": None, "udp_time": None,
+               "check_time": 0.0, "detail": ""}
+        ok, detail, _start_sec = _start_for_check(strategy)
+        row["start_ok"] = ok
+        if ok:
+            time.sleep(warm)
+            t1 = time.time()
+            h_ok, h_msg = health.warp_trace_probe(timeout=6)
+            row["https_ok"] = h_ok
+            row["https_time"] = time.time() - t1
+            if h_ok:
+                t2 = time.time()
+                l_ok, l_msg = health.lobby_probe(timeout=8)
+                row["lobby_ok"] = l_ok
+                row["lobby_time"] = time.time() - t2
+                if l_ok:
+                    t3 = time.time()
+                    u_ok, u_msg = health.udp_probe(timeout=6)
+                    row["udp_ok"] = u_ok
+                    row["udp_time"] = time.time() - t3
+                    row["detail"] = "" if u_ok else u_msg
+                else:
+                    row["detail"] = l_msg
+            else:
+                row["detail"] = h_msg
+        else:
+            row["detail"] = detail
+        row["check_time"] = time.time() - t0
+        row["working"] = bool(ok and row["https_ok"] and row["lobby_ok"] and row["udp_ok"])
+        results.append(row)
+        print("%s (%.1f с)%s" % ("OK" if row["working"] else "FAIL", row["check_time"],
+                                  "" if row["working"] else (" — " + row["detail"][:100])), flush=True)
+        log("status-check %s %s: %s (запуск %s, https %s, лобби %s, udp %s, время %.1f с) %s" % (
+            proto, addr, "OK" if row["working"] else "FAIL",
+            "OK" if ok else "FAIL", "OK" if row["https_ok"] else "FAIL",
+            "OK" if row["lobby_ok"] else "FAIL", "OK" if row["udp_ok"] else "FAIL",
+            row["check_time"], row["detail"][:200]), "best")
+    stop_components("конец проверки способов")
+
+    print("", flush=True)
+    hdr = "%-3s %-15s %-22s %-10s %-11s %-11s %-11s %s" % (
+        "N", "Протокол", "Адрес:порт", "Время, с", "HTTPS", "Лобби", "UDP", "Итог")
+    print(hdr, flush=True)
+    print("-" * 100, flush=True)
+    for i, r in enumerate(results, 1):
+        print("%-3d %-15s %-22s %-10s %-11s %-11s %-11s %s" % (
+            i, r["proto"], r["addr"], "%.1f" % r["check_time"],
+            ("OK %.2f" % r["https_time"]) if r["https_ok"] else "FAIL",
+            ("OK %.2f" % r["lobby_time"]) if r["lobby_ok"] else ("FAIL" if r["https_ok"] else "-"),
+            ("OK %.2f" % r["udp_time"]) if r["udp_ok"] else ("FAIL" if r["lobby_ok"] else "-"),
+            "OK" if r["working"] else "FAIL"), flush=True)
+
+    working = [r for r in results if r["working"]]
+
+    def probe_sum(r):
+        return (r["https_time"] or 0) + (r["lobby_time"] or 0) + (r["udp_time"] or 0)
+
+    best = min(working, key=probe_sum) if working else None
+    print("", flush=True)
+    if best is None:
+        print("ИТОГ: ни один способ не прошёл все проверки (HTTPS + лобби + UDP).", flush=True)
+        log("status-check: рабочих способов не найдено", "best")
+        if prev_desired != "on":
+            set_desired("off")
+        else:
+            update_status(phase="stopped", up=False, step="best-check",
+                          message="Проверка способов: рабочих не найдено")
+            run_hidden([SCHTASKS, "/Run", "/TN", "ZeroK-WARP-On"], timeout=15)
+        return 1
+
+    strategy = best["strategy"]
+    sid = strategy["id"]
+    save_prefs(sid)
+    set_desired("on")
+    print("ЛУЧШИЙ СПОСОБ: %s — %s:%s" % (best["proto"], strategy.get("endpoint"), strategy.get("port")), flush=True)
+    print("  Время проверки (весь цикл): %.1f с; пробы: HTTPS %.2f с, лобби %.2f с, UDP %.2f с (сумма %.2f с)" % (
+        best["check_time"], best["https_time"], best["lobby_time"], best["udp_time"], probe_sum(best)), flush=True)
+    print("  HTTPS: OK; лобби: OK; UDP: OK", flush=True)
+    print("  Способ сохранён как основной. Включаю туннель...", flush=True)
+    log("status-check: ЛУЧШИЙ способ «%s» (%s %s:%s): всего %.1f с; HTTPS %.2f с, лобби %.2f с, UDP %.2f с" % (
+        strategy.get("label", sid), best["proto"], strategy.get("endpoint"), strategy.get("port"),
+        best["check_time"], best["https_time"], best["lobby_time"], best["udp_time"]), "best")
+    update_status(phase="checking", up=False, strategy=sid, strategy_label=strategy.get("label", sid),
+                  step="best-start", message="Запуск лучшего способа…")
+    rc = run_hidden([SCHTASKS, "/Run", "/TN", "ZeroK-WARP-On"], timeout=15)
+    if rc != 0:
+        print("Не удалось запустить задание ZeroK-WARP-On (код %s). Выполните установку (пункт 1)." % rc, flush=True)
+        return 1
+    end = time.time() + 90
+    ok_up = False
+    while time.time() < end:
+        st = read_json(STATUS_FILE, {}) or {}
+        if st.get("up") and st.get("phase") == "up":
+            ok_up = True
+            break
+        time.sleep(1.0)
+    if ok_up:
+        st = read_json(STATUS_FILE, {}) or {}
+        print("Туннель включён: %s (%s)." % (st.get("strategy_label") or strategy.get("label", sid), best["addr"]), flush=True)
+    else:
+        print("Туннель поднимается в фоне; смотрите logs\\zerok.log.", flush=True)
+    return 0
+
+
 def cmd_status():
     st = read_json(STATUS_FILE, {}) or {}
     print(json.dumps(st, ensure_ascii=False, indent=2))
@@ -898,8 +1074,8 @@ def cmd_status():
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("on", "guard", "off", "status"):
-        print("usage: watchdog.py <on|guard|off|status>")
+    if len(sys.argv) < 2 or sys.argv[1] not in ("on", "guard", "off", "status", "best"):
+        print("usage: watchdog.py <on|guard|off|status|best>")
         return 2
     cmd = sys.argv[1]
     if cmd == "on":
@@ -908,6 +1084,8 @@ def main():
         return cmd_guard()
     if cmd == "off":
         return cmd_off()
+    if cmd == "best":
+        return cmd_best()
     return cmd_status()
 
 

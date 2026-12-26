@@ -1,7 +1,9 @@
 param([Parameter(Mandatory=$true)][string]$Root, [int]$KeepPid = 0)
 # Stops only processes that belong to this install folder ($Root):
 #   - sing-box.exe / usque.exe located under $Root;
-#   - warp-shim.py and watchdog.py started from $Root (not check.py / wait_state.py).
+#   - warp-shim.py started from $Root;
+#   - watchdog.py started from $Root in daemon modes on/guard/off
+#     (the one-shot "best" check is never killed).
 # Other installs in other folders are not touched.
 $ErrorActionPreference = 'SilentlyContinue'
 $rootNorm = [System.IO.Path]::GetFullPath($Root).TrimEnd('\').ToLower()
@@ -16,9 +18,11 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
     $cl = $_.CommandLine
     if ($cl -and $_.ProcessId -ne $KeepPid) {
         $c = $cl.ToLower()
-        if ($c.Contains($prefix + 'sing-box\warp-shim.py') -or $c.Contains($prefix + 'bin\watchdog.py')) {
-            Stop-Process -Id $_.ProcessId -Force
+        $mine = $c.Contains($prefix + 'sing-box\warp-shim.py')
+        if (-not $mine -and $c.Contains($prefix + 'bin\watchdog.py')) {
+            if ($c -match 'bin\\watchdog\.py"?\s+(on|guard|off)(\s|$)') { $mine = $true }
         }
+        if ($mine) { Stop-Process -Id $_.ProcessId -Force }
     }
 }
 exit 0
