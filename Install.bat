@@ -25,6 +25,10 @@ if /I not "%SRC%"=="%DEST%" (
   )
 )
 
+echo Stopping old ZeroK-WARP processes of this folder...
+%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEST%\bin\stop-ours.ps1" -Root "%DEST%" >nul 2>&1
+%SystemRoot%\System32\ping.exe -n 2 127.0.0.1 >nul
+
 echo Installing scheduled tasks...
 %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEST%\bin\install-tasks.ps1" -Root "%DEST%" >> "%DEST%\logs\zerok.log" 2>&1
 if errorlevel 1 (
@@ -62,6 +66,7 @@ echo.
 echo Installation complete. Folder: %DEST%
 echo Use %DEST%\ZeroK-ON.bat and %DEST%\ZeroK-OFF.bat every day.
 echo The tunnel guard starts automatically at Windows logon.
+echo Tasks: ZeroK-WARP-On, ZeroK-WARP-Off, ZeroK-WARP-Guard.
 echo Logs: %DEST%\logs\zerok.log
 if /I not "%~1"=="nopause" pause
 exit /b 0

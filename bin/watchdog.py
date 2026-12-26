@@ -62,10 +62,19 @@ SYSTEM_ROOT = os.environ.get("SystemRoot", r"C:\Windows")
 POWERSHELL = os.path.join(SYSTEM_ROOT, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 NETSH = os.path.join(SYSTEM_ROOT, "System32", "netsh.exe")
 TASKKILL = os.path.join(SYSTEM_ROOT, "System32", "taskkill.exe")
+NETSTAT = os.path.join(SYSTEM_ROOT, "System32", "netstat.exe")
 
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 GAME_NAMES = {"spring.exe", "zero-k.exe", "zerok.exe", "chobby.exe"}
+# Собственные порты, контрол-порт и имя адаптера этой установки.
+# Не совпадают с другой установкой обхода (например, её порты 1080/1085/10811/2080 и адаптер ZeroK-TUN),
+# поэтому две установки могут работать на одном ПК одновременно.
+USQUE_PORT = 11080
+SHIM_PORT = 11085
+CTRL_PORT = 11011
+MIXED_PORT = 12080
+TUN_NAME = "ZeroK-WARP"
 
 children = {}      # name -> {"p": Popen, "log": file, "log_path": str}
 _status = {}
@@ -224,11 +233,12 @@ def cleanup_tun():
     try:
         os.makedirs(LOGS, exist_ok=True)
         with open(os.path.join(LOGS, "wintun-cleanup.log"), "ab") as f:
-            subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLEAN_TUN_PS1],
+            subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLEAN_TUN_PS1,
+                            "-Name", TUN_NAME],
                            stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
                            creationflags=CREATE_NO_WINDOW, timeout=25)
     except Exception as e:
-        log("очистка адаптера ZeroK-TUN: %s" % e)
+        log("очистка адаптера %s: %s" % (TUN_NAME, e))
 
 
 def stop_orphans():
@@ -299,14 +309,14 @@ def tun_exists():
         out = subprocess.run([NETSH, "interface", "show", "interface"], stdin=subprocess.DEVNULL,
                              capture_output=True, text=True, errors="replace",
                              creationflags=CREATE_NO_WINDOW, timeout=10).stdout
-        return "zerok-tun" in out.lower()
+        return TUN_NAME.lower() in out.lower()
     except Exception:
         return False
 
 
 def set_tun_dns_none():
     for fam in ("ipv4", "ipv6"):
-        run_hidden([NETSH, "interface", fam, "set", "dnsservers", "name=ZeroK-TUN",
+        run_hidden([NETSH, "interface", fam, "set", "dnsservers", "name=" + TUN_NAME,
                     "source=static", "address=none", "validate=no"], timeout=10)
 
 
@@ -431,25 +441,78 @@ def write_wg_config(strategy):
         json.dump(tpl, f, indent=2)
 
 
+def port_listener_pid(port):
+    """PID процесса, который слушает 127.0.0.1:port (или 0.0.0.0:port), или None."""
+    try:
+        out = subprocess.run([NETSTAT, "-ano", "-p", "tcp"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors="replace",
+                             creationflags=CREATE_NO_WINDOW, timeout=10).stdout
+    except Exception:
+        return None
+    suffix = ":%d" % port
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING":
+            local = parts[1]
+            if local.endswith(suffix) and (local.startswith("127.0.0.1:") or local.startswith("0.0.0.0:")):
+                try:
+                    return int(parts[4])
+                except Exception:
+                    pass
+    return None
+
+
+def foreign_port_owner(port):
+    """Если порт слушает не наш процесс — вернуть текст ошибки."""
+    pid = port_listener_pid(port)
+    if not pid:
+        return ""
+    own = {info["p"].pid for info in children.values() if info["p"].poll() is None}
+    if pid in own:
+        return ""
+    return "порт 127.0.0.1:%d уже занят другим процессом (PID %d)" % (port, pid)
+
+
+def wait_port_free(port, timeout=3.0):
+    """Дождаться, пока порт освободится после остановки своих процессов."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        conflict = foreign_port_owner(port)
+        if not conflict:
+            return ""
+        time.sleep(0.3)
+    return foreign_port_owner(port)
+
+
+def port_owned(name, port):
+    """Порт слушает именно наш дочерний процесс name."""
+    info = children.get(name)
+    return bool(info) and port_listener_pid(port) == info["p"].pid
+
+
 def start_usque(strategy):
     mode = strategy.get("mode", "h2")
     cmd = [USQUE, "socks"]
     if mode == "h2":
         cmd.append("--http2")
     cmd += ["-m", "1280", "--always-reconnect", "--udp-timeout", "5m",
-            "-b", "127.0.0.1", "-p", "1080", "-P", str(strategy["port"]), "-c", USQUE_RUN]
+            "-b", "127.0.0.1", "-p", str(USQUE_PORT), "-P", str(strategy["port"]), "-c", USQUE_RUN]
     spawn("usque", cmd, cwd=os.path.join(ROOT, "usque"), log_path=os.path.join(LOGS, "usque.log"))
 
 
 def launch_usque(strategy):
     timeout = int(_cfg.get("start_timeout", 12))
     for attempt in (1, 2):
+        conflict = wait_port_free(USQUE_PORT)
+        if conflict:
+            log("ШАГ usque-start: %s" % conflict)
+            return False, "step=usque-start: %s" % conflict
         start_usque(strategy)
-        if wait_alive("usque", lambda: port_open(1080), timeout):
-            log("usque слушает 127.0.0.1:1080 (попытка %d)" % attempt)
+        if wait_alive("usque", lambda: port_owned("usque", USQUE_PORT), timeout):
+            log("usque слушает 127.0.0.1:%d (попытка %d)" % (USQUE_PORT, attempt))
             return True, ""
         if alive("usque"):
-            why = "usque не открыл порт 1080 за %d с" % timeout
+            why = "usque не открыл порт %d за %d с" % (USQUE_PORT, timeout)
         else:
             why = "usque завершился с кодом %s (см. logs\\usque.log)" % exit_code("usque")
         log("ШАГ usque-start: %s (попытка %d) — гашу и запускаю снова" % (why, attempt))
@@ -461,11 +524,15 @@ def launch_usque(strategy):
 
 def launch_shim():
     for attempt in (1, 2):
+        conflict = wait_port_free(SHIM_PORT)
+        if conflict:
+            log("ШАГ shim-start: %s" % conflict)
+            return False, "step=shim-start: %s" % conflict
         spawn("shim", [PY, SHIM], cwd=SB_DIR, log_path=os.path.join(LOGS, "warp-shim.log"))
-        if wait_alive("shim", lambda: port_open(1085), 8):
-            log("warp-shim слушает 127.0.0.1:1085 (попытка %d)" % attempt)
+        if wait_alive("shim", lambda: port_owned("shim", SHIM_PORT), 8):
+            log("warp-shim слушает 127.0.0.1:%d (попытка %d)" % (SHIM_PORT, attempt))
             return True, ""
-        why = ("warp-shim не открыл порт 1085 за 8 с" if alive("shim")
+        why = ("warp-shim не открыл порт %d за 8 с" % SHIM_PORT if alive("shim")
                else "warp-shim завершился с кодом %s (см. logs\\warp-shim.log)" % exit_code("shim"))
         log("ШАГ shim-start: %s (попытка %d) — гашу и запускаю снова" % (why, attempt))
         stop_child("shim", "не поднялся")
@@ -479,14 +546,18 @@ def launch_singbox(kind):
     timeout = max(12, int(_cfg.get("start_timeout", 12))) + 3
     why = ""
     for attempt in (1, 2):
+        conflict = wait_port_free(MIXED_PORT)
+        if conflict:
+            log("ШАГ singbox-start: %s" % conflict)
+            return False, "step=singbox-start: %s" % conflict
         spawn("sing-box", [SB, "run", "-c", cfg_path], cwd=SB_DIR,
               log_path=os.path.join(LOGS, "singbox-stdout.log"))
-        if wait_alive("sing-box", lambda: tun_exists() and port_open(2080), timeout, tick=0.6):
+        if wait_alive("sing-box", lambda: tun_exists() and port_owned("sing-box", MIXED_PORT), timeout, tick=0.6):
             set_tun_dns_none()
-            log("sing-box поднял адаптер ZeroK-TUN и порт 2080 (попытка %d)" % attempt)
+            log("sing-box поднял адаптер %s и порт %d (попытка %d)" % (TUN_NAME, MIXED_PORT, attempt))
             return True, ""
         if alive("sing-box"):
-            why = "TUN ZeroK-TUN или порт 2080 не появились за %d с" % timeout
+            why = "TUN %s или порт %d не появились за %d с" % (TUN_NAME, MIXED_PORT, timeout)
         else:
             why = "sing-box завершился с кодом %s (см. logs\\singbox.log)" % exit_code("sing-box")
         log("ШАГ singbox-start: %s (попытка %d) — гашу и запускаю снова" % (why, attempt))
@@ -557,7 +628,7 @@ def try_strategy(strategy, attempt_no):
         ok, detail = launch_shim()
         if not ok:
             return False, detail
-        update_status(step="singbox-start", message="Запуск sing-box (адаптер ZeroK-TUN)…")
+        update_status(step="singbox-start", message="Запуск sing-box (адаптер %s)…" % TUN_NAME)
         ok, detail = launch_singbox("masque")
         if not ok:
             return False, detail
@@ -657,7 +728,7 @@ def main_loop(watch_game):
     health_interval = int(_cfg.get("health_interval", 30))
     retry_delay = float(_cfg.get("probe_retry_delay", 5))
     mode = "guard" if watch_game else "on"
-    log("сторож запущен (режим %s, способов в списке: %d)" % (mode, n))
+    log("сторож ZeroK-WARP 2.1 запущен (режим %s, способов в списке: %d)" % (mode, n))
     update_status(phase="starting", up=False, mode=mode, message="Сторож запущен")
     up = False
     next_health = 0.0
@@ -712,8 +783,8 @@ def main_loop(watch_game):
         # Туннель поднят: следим за процессами
         expected = ["sing-box"] + (["usque", "shim"] if _active_kind == "masque" else [])
         dead = [name for name in expected if not alive(name)]
-        if not dead and not port_open(2080, timeout=0.4):
-            dead = ["порт 2080"]
+        if not dead and not port_open(MIXED_PORT, timeout=0.4):
+            dead = ["порт %d" % MIXED_PORT]
         if dead:
             log("компонент недоступен (%s) — переподключаюсь" % ", ".join(dead))
             up = False

@@ -16,11 +16,15 @@ if not exist "%DEST%\bin\stop-ours.ps1" set "STOPROOT=%HERE%"
 %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%STOPROOT%\bin\stop-ours.ps1" -Root "%DEST%" >nul 2>&1
 %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%STOPROOT%\bin\stop-ours.ps1" -Root "%HERE%" >nul 2>&1
 %SystemRoot%\System32\ping.exe -n 2 127.0.0.1 >nul
-%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%STOPROOT%\bin\cleanup-wintun.ps1" >nul 2>&1
+%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%STOPROOT%\bin\cleanup-wintun.ps1" -Name "ZeroK-WARP" >nul 2>&1
 
-%SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-Bypass-Guard" /F >nul 2>&1
-%SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-Bypass-Off" /F >nul 2>&1
-%SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-Bypass" /F >nul 2>&1
+if exist "%STOPROOT%\bin\remove-tasks.ps1" (
+  %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%STOPROOT%\bin\remove-tasks.ps1" -Root "%DEST%" >nul 2>&1
+) else (
+  %SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-WARP-Guard" /F >nul 2>&1
+  %SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-WARP-Off" /F >nul 2>&1
+  %SystemRoot%\System32\schtasks.exe /Delete /TN "ZeroK-WARP-On" /F >nul 2>&1
+)
 
 echo Tunnel stopped, watchdog stopped, scheduled tasks removed.
 if exist "%DEST%" (

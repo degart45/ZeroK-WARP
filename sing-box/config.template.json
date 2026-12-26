@@ -18,9 +18,9 @@
     {
       "type": "tun",
       "tag": "tun-in",
-      "interface_name": "ZeroK-TUN",
+      "interface_name": "ZeroK-WARP",
       "address": [
-        "172.19.0.1/30"
+        "172.20.0.1/30"
       ],
       "mtu": 1200,
       "auto_route": true,
@@ -36,7 +36,7 @@
       "type": "mixed",
       "tag": "zk-check-in",
       "listen": "127.0.0.1",
-      "listen_port": 2080
+      "listen_port": 12080
     }
   ],
   "outbounds": [
@@ -44,7 +44,7 @@
       "type": "socks",
       "tag": "warp",
       "server": "127.0.0.1",
-      "server_port": 1085,
+      "server_port": 11085,
       "version": "5"
     },
     {

@@ -8,9 +8,9 @@ if not exist "%ROOT%\sing-box\config.json" (
   if /I not "%~1"=="nopause" pause
   exit /b 1
 )
-%SystemRoot%\System32\schtasks.exe /Run /TN "ZeroK-Bypass" >nul 2>&1
+%SystemRoot%\System32\schtasks.exe /Run /TN "ZeroK-WARP-On" >nul 2>&1
 if errorlevel 1 (
-  echo ERROR: could not start task ZeroK-Bypass. Run Install.bat as administrator.
+  echo ERROR: could not start task ZeroK-WARP-On. Run Install.bat as administrator.
   if /I not "%~1"=="nopause" pause
   exit /b 1
 )

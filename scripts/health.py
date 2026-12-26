@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Сетевые проверки ZeroK-WARP.
 
-Все проверки туннеля идут через локальный mixed-прокси sing-box 127.0.0.1:2080.
+Все проверки туннеля идут через локальный mixed-прокси sing-box 127.0.0.1:12080.
 Он направляет трафик в выбранный способ обхода: MASQUE (usque -> warp-shim)
 или запасной WireGuard (встроенный endpoint sing-box).
 """
@@ -13,7 +13,7 @@ import time
 import urllib.error
 import urllib.request
 
-PROXY = ("127.0.0.1", 2080)
+PROXY = ("127.0.0.1", 12080)
 HOST = "zero-k.info"
 LOBBY_PORT = 8200
 TRACE_HOST = "1.1.1.1"
